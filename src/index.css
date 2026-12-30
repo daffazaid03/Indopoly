@@ -1,0 +1,341 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg-primary: #101B1B;
+  --color-bg-secondary: #172522;
+  --color-board-surface: #E8DCC3;
+  --color-board-border: #A88A5D;
+  --color-emerald-brand: #1F5C49;
+  --color-gold-brand: #D9B56D;
+  --color-tile-white: #FFFDF8;
+  --color-text-primary: #F8FAF8;
+  --color-text-secondary: #94A3B8;
+
+  --font-display: "Cinzel", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    background-color: #101B1B;
+    color: #F8FAF8;
+  }
+}
+
+/* Custom subtle scrollbars for sidebar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #101B1B;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2A3F3A;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #A88A5D;
+}
+
+/* =========================================================================
+   3D DICE CUBE
+   ========================================================================= */
+.dice-scene {
+  width: 48px;
+  height: 48px;
+  perspective: 260px;
+}
+
+.dice-cube {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.9s cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+
+.dice-cube-fast {
+  transition: transform 0.35s cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+
+.dice-cube-instant {
+  transition: none;
+}
+
+.dice-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #FFFDF8 0%, #F0E3C8 100%);
+  border: 2px solid #A88A5D;
+  box-shadow: inset 0 0 8px rgba(110, 69, 38, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backface-visibility: hidden;
+}
+
+.dice-face-1 { transform: rotateY(0deg) translateZ(24px); }
+.dice-face-2 { transform: rotateY(90deg) translateZ(24px); }
+.dice-face-3 { transform: rotateX(90deg) translateZ(24px); }
+.dice-face-4 { transform: rotateX(-90deg) translateZ(24px); }
+.dice-face-5 { transform: rotateY(-90deg) translateZ(24px); }
+.dice-face-6 { transform: rotateY(180deg) translateZ(24px); }
+
+/* =========================================================================
+   CARD FLY & 3D FLIP
+   ========================================================================= */
+@keyframes cardFlyIn {
+  0% {
+    opacity: 0;
+    transform: translate(-110px, 40px) scale(0.32) rotate(-14deg);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(0, -8px) scale(0.95) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+}
+
+.card-fly-stage {
+  perspective: 1100px;
+  animation: cardFlyIn 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.card-flip-inner {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.card-flip-face {
+  backface-visibility: hidden;
+}
+
+.card-flip-back {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  transform: rotateY(180deg);
+}
+
+/* =========================================================================
+   STAMP "TERJUAL", COINS, JAIL BARS, SCREEN SHAKE, TURN BANNER, CONFETTI
+   ========================================================================= */
+@keyframes stampSlam {
+  0% {
+    opacity: 0;
+    transform: scale(2.4) rotate(-18deg);
+  }
+  30% {
+    opacity: 1;
+    transform: scale(0.94) rotate(-8deg);
+  }
+  50% {
+    transform: scale(1.03) rotate(-8deg);
+  }
+  82% {
+    opacity: 1;
+    transform: scale(1) rotate(-8deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.05) rotate(-8deg);
+  }
+}
+
+.animate-stamp-slam {
+  animation: stampSlam 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes jailBarsDrop {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0.9;
+  }
+  25% {
+    transform: translateY(0%);
+    opacity: 1;
+  }
+  75% {
+    transform: translateY(0%);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+}
+
+.animate-jail-bars {
+  animation: jailBarsDrop 1.25s cubic-bezier(0.25, 0.9, 0.3, 1) forwards;
+}
+
+@keyframes screenShake {
+  0%, 100% { transform: translate(0, 0); }
+  15% { transform: translate(-5px, 3px); }
+  30% { transform: translate(5px, -3px); }
+  45% { transform: translate(-4px, -2px); }
+  60% { transform: translate(4px, 2px); }
+  75% { transform: translate(-2px, 1px); }
+}
+
+.animate-screen-shake {
+  animation: screenShake 0.42s ease-in-out;
+}
+
+@keyframes coinFlyUp {
+  0% {
+    opacity: 0;
+    transform: translateY(28px) scale(0.7);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0px) scale(1.08);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-34px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-58px) scale(0.85);
+  }
+}
+
+.animate-coin-fly {
+  animation: coinFlyUp 1.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes bannerSlide {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -18px) scale(0.95);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  84% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -14px) scale(0.96);
+  }
+}
+
+.animate-turn-banner {
+  animation: bannerSlide 1.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes confettiFall {
+  0% {
+    transform: translateY(-10vh) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(105vh) rotate(540deg);
+    opacity: 0.7;
+  }
+}
+
+.animate-confetti {
+  animation: confettiFall linear infinite;
+}
+
+@keyframes coinBetweenCorners {
+  0% {
+    left: var(--from-x);
+    top: var(--from-y);
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.6);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.15);
+  }
+  85% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    left: var(--to-x);
+    top: var(--to-y);
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.7);
+  }
+}
+
+.animate-coin-transfer {
+  animation: coinBetweenCorners 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes sparkOut {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(var(--ang)) translateX(0px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(var(--ang)) translateX(115px) scale(0.2);
+  }
+}
+
+.animate-spark-out {
+  animation: sparkOut 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes fireworkBurst {
+  0% {
+    opacity: 0;
+    transform: scale(0.15);
+  }
+  20% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  80% {
+    opacity: 0.9;
+    transform: scale(1.35);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.55);
+  }
+}
+
+.animate-firework {
+  animation: fireworkBurst 1.8s ease-out infinite;
+}
+
+/* Hormati preferensi aksesibilitas pengguna */
+@media (prefers-reduced-motion: reduce) {
+  .dice-cube,
+  .card-flip-inner,
+  .card-fly-stage,
+  .animate-stamp-slam,
+  .animate-jail-bars,
+  .animate-screen-shake,
+  .animate-coin-fly,
+  .animate-coin-transfer,
+  .animate-spark-out,
+  .animate-firework,
+  .animate-turn-banner,
+  .animate-confetti {
+    animation: none !important;
+    transition: none !important;
+  }
+}
