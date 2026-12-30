@@ -32,7 +32,10 @@ export function canMortgageProperty(tile, properties, player) {
 
   if (tile.type === 'property') {
     const groupTiles = getGroupTiles(tile.group);
-    const hasBuildings = groupTiles.some((t) => (properties?.[t.index]?.houses ?? 0) > 0);
+    const hasBuildings = groupTiles.some((t) => {
+      const p = properties?.[t.index];
+      return p?.ownerId === player.id && (p.houses ?? 0) > 0;
+    });
     if (hasBuildings) {
       return {
         allowed: false,

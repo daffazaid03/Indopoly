@@ -46,6 +46,7 @@ export function resolveLandedTile({
 }) {
   const activePlayer = players.find((p) => p.id === activePlayerId);
   const logs = [];
+  const deferredDebts = [];
   let updatedPlayers = players;
   let pendingTransaction = null;
   let nextCanRollAgain = canRollAgain;
@@ -55,6 +56,7 @@ export function resolveLandedTile({
     return {
       players: updatedPlayers,
       pendingTransaction,
+      deferredDebts,
       logs,
       canRollAgain: nextCanRollAgain,
       resetDoubles: nextDoublesReset,
@@ -103,12 +105,22 @@ export function resolveLandedTile({
       const owner = players.find((p) => p.id === propState.ownerId);
       const rent = calculateRent(tile, properties, diceTotal, rentMultiplier);
       if (owner && !owner.bankrupt && rent > 0) {
-        updatedPlayers = transferBetweenPlayers(
-          updatedPlayers,
-          activePlayer.id,
-          owner.id,
-          rent
-        );
+        if (activePlayer.balance >= rent) {
+          updatedPlayers = transferBetweenPlayers(
+            updatedPlayers,
+            activePlayer.id,
+            owner.id,
+            rent
+          );
+        } else {
+          // Bug 2: Jangan kreditkan ke pemilik dulu jika saldo pembayar kurang (tunggu likuidasi/bangkrut)
+          updatedPlayers = debitPlayerToBank(updatedPlayers, activePlayer.id, rent);
+          deferredDebts.push({
+            debtorId: activePlayer.id,
+            creditorId: owner.id,
+            owedAmount: rent,
+          });
+        }
         logs.push(
           createLogEntry({
             category: LOG_CATEGORIES.RENT,
@@ -242,6 +254,7 @@ export function resolveLandedTile({
   return {
     players: updatedPlayers,
     pendingTransaction,
+    deferredDebts,
     logs,
     canRollAgain: nextCanRollAgain,
     resetDoubles: nextDoublesReset,

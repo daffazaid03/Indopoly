@@ -140,6 +140,7 @@ export function applyCardEffect({
   let updatedPlayers = players;
   let updatedDecks = decks;
   const logs = [];
+  const deferredDebts = [];
   const { actionType, params = {} } = card;
 
   switch (actionType) {
@@ -172,19 +173,29 @@ export function applyCardEffect({
         (p) => !p.bankrupt && p.id !== activePlayer.id
       );
       for (const other of others) {
-        updatedPlayers = transferBetweenPlayers(
-          updatedPlayers,
-          other.id,
-          activePlayer.id,
-          params.amount
-        );
+        if (other.balance >= params.amount) {
+          updatedPlayers = transferBetweenPlayers(
+            updatedPlayers,
+            other.id,
+            activePlayer.id,
+            params.amount
+          );
+        } else {
+          // Bug 1 & 2: Jangan kreditkan ke pemain aktif sebelum debitur melunasi/bangkrut; simpan creditorId tiap debitur
+          updatedPlayers = debitPlayerToBank(updatedPlayers, other.id, params.amount);
+          deferredDebts.push({
+            debtorId: other.id,
+            creditorId: activePlayer.id,
+            owedAmount: params.amount,
+          });
+        }
       }
       const totalReceived = others.length * params.amount;
       logs.push(
         createLogEntry({
           category: LOG_CATEGORIES.CARD,
           playerId: activePlayer.id,
-          message: `[${card.title}] ${activePlayer.name} menerima ${formatCurrency(params.amount)} dari ${others.length} pemain lain (total ${formatCurrency(totalReceived)}).`,
+          message: `[${card.title}] ${activePlayer.name} menagih ${formatCurrency(params.amount)} dari ${others.length} pemain lain (total ${formatCurrency(totalReceived)}).`,
         })
       );
       break;
@@ -194,15 +205,27 @@ export function applyCardEffect({
       const others = updatedPlayers.filter(
         (p) => !p.bankrupt && p.id !== activePlayer.id
       );
-      for (const other of others) {
-        updatedPlayers = transferBetweenPlayers(
-          updatedPlayers,
-          activePlayer.id,
-          other.id,
-          params.amount
-        );
-      }
       const totalPaid = others.length * params.amount;
+      if (activePlayer.balance >= totalPaid) {
+        for (const other of others) {
+          updatedPlayers = transferBetweenPlayers(
+            updatedPlayers,
+            activePlayer.id,
+            other.id,
+            params.amount
+          );
+        }
+      } else {
+        // Opsi A: Tahan pengkreditan ke pemain lain sampai debitur melikuidasi atau bangkrut
+        updatedPlayers = debitPlayerToBank(updatedPlayers, activePlayer.id, totalPaid);
+        deferredDebts.push({
+          debtorId: activePlayer.id,
+          creditorId: null,
+          creditorIds: others.map((o) => o.id),
+          perCreditorAmount: params.amount,
+          owedAmount: totalPaid,
+        });
+      }
       logs.push(
         createLogEntry({
           category: LOG_CATEGORIES.CARD,
@@ -258,6 +281,7 @@ export function applyCardEffect({
         players: res.players,
         decks: res.decks ?? updatedDecks,
         pendingTransaction: res.pendingTransaction,
+        deferredDebts: res.deferredDebts ?? [],
         logs: [...res.logs, ...logs],
         canRollAgain: res.canRollAgain,
         resetDoubles: res.resetDoubles,
@@ -308,6 +332,7 @@ export function applyCardEffect({
         players: res.players,
         decks: res.decks ?? updatedDecks,
         pendingTransaction: res.pendingTransaction,
+        deferredDebts: res.deferredDebts ?? [],
         logs: [...res.logs, ...logs],
         canRollAgain: res.canRollAgain,
         resetDoubles: res.resetDoubles,
@@ -359,6 +384,7 @@ export function applyCardEffect({
         players: res.players,
         decks: res.decks ?? updatedDecks,
         pendingTransaction: res.pendingTransaction,
+        deferredDebts: res.deferredDebts ?? [],
         logs: [...res.logs, ...logs],
         canRollAgain: res.canRollAgain,
         resetDoubles: res.resetDoubles,
@@ -438,6 +464,7 @@ export function applyCardEffect({
     players: updatedPlayers,
     decks: updatedDecks,
     pendingTransaction: null,
+    deferredDebts,
     logs,
     canRollAgain,
     resetDoubles: false,

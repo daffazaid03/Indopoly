@@ -87,29 +87,78 @@ function materializeCardDraw(decks, pendingTransaction) {
 }
 
 /**
- * Jika ada pemain aktif dengan saldo < 0, alihkan ke fase BANKRUPTCY_RESOLUTION
- * agar pemain diberi kesempatan menjual bangunan / hipotek sebelum bangkrut.
+ * Jika ada pemain aktif dengan saldo < 0, alihkan ke fase BANKRUPTCY_RESOLUTION.
+ * Mendukung antrean banyak debitur (Bug 1), pelunasan kreditur tertunda (Bug 2),
+ * serta penyimpanan transaksi petak tujuan agar tidak hilang (Bug 3).
  */
-function guardInsolvency(state, creditorId = null) {
+function guardInsolvency(state, deferredDebts = []) {
   if (state.phase === GAME_PHASES.GAME_OVER) return state;
-  const insolvent = state.players.find((p) => !p.bankrupt && p.balance < 0);
-  if (!insolvent) return state;
+
+  const queue = [];
+  const seen = new Set();
+
+  for (const debt of deferredDebts ?? []) {
+    const p = state.players.find((pl) => pl.id === debt.debtorId && !pl.bankrupt && pl.balance < 0);
+    if (p && !seen.has(p.id)) {
+      seen.add(p.id);
+      queue.push({
+        debtorId: p.id,
+        creditorId: debt.creditorId && debt.creditorId !== p.id ? debt.creditorId : null,
+        creditorIds: Array.isArray(debt.creditorIds) ? debt.creditorIds : null,
+        perCreditorAmount: debt.perCreditorAmount ?? 0,
+        owedAmount: debt.owedAmount ?? 0,
+      });
+    }
+  }
+
+  for (const p of state.players) {
+    if (!p.bankrupt && p.balance < 0 && !seen.has(p.id)) {
+      seen.add(p.id);
+      queue.push({
+        debtorId: p.id,
+        creditorId: null,
+        creditorIds: null,
+        perCreditorAmount: 0,
+        owedAmount: 0,
+      });
+    }
+  }
+
+  if (queue.length === 0) return state;
+
+  const [first, ...remainingDebtors] = queue;
+  const savedTx =
+    state.pendingTransaction && state.pendingTransaction.type !== 'BANKRUPTCY'
+      ? state.pendingTransaction
+      : null;
+  const savedPhase = savedTx
+    ? state.phase
+    : state.canRollAgain
+      ? GAME_PHASES.TURN_START
+      : GAME_PHASES.TURN_COMPLETION;
+
+  const insolventPlayer = state.players.find((p) => p.id === first.debtorId);
 
   return {
     ...state,
     phase: GAME_PHASES.BANKRUPTCY_RESOLUTION,
     pendingTransaction: {
       type: 'BANKRUPTCY',
-      debtorId: insolvent.id,
-      creditorId: creditorId && creditorId !== insolvent.id ? creditorId : null,
-      resumePhase: state.canRollAgain ? GAME_PHASES.TURN_START : GAME_PHASES.TURN_COMPLETION,
+      debtorId: first.debtorId,
+      creditorId: first.creditorId,
+      creditorIds: first.creditorIds,
+      perCreditorAmount: first.perCreditorAmount,
+      owedAmount: first.owedAmount,
+      remainingDebtors,
+      resumeTransaction: savedTx,
+      resumePhase: savedPhase,
     },
     history: appendLogs(
       state.history,
       createLogEntry({
         category: LOG_CATEGORIES.BANKRUPTCY,
-        playerId: insolvent.id,
-        message: `${insolvent.name} kekurangan dana (${formatCurrency(insolvent.balance)})! Jual bangunan atau gadai aset untuk menyelamatkan diri, atau nyatakan bangkrut.`,
+        playerId: first.debtorId,
+        message: `${insolventPlayer?.name} kekurangan dana (${formatCurrency(insolventPlayer?.balance ?? 0)})! Jual bangunan atau gadai aset untuk menyelamatkan diri, atau nyatakan bangkrut.`,
       })
     ),
   };
@@ -327,7 +376,6 @@ export function gameReducer(state, action) {
         );
       }
 
-      const rentCreditorId = state.properties[targetTile.index]?.ownerId ?? null;
       const nextState = {
         ...state,
         players: updatedPlayers,
@@ -346,7 +394,7 @@ export function gameReducer(state, action) {
         error: null,
       };
 
-      return guardInsolvency(nextState, rentCreditorId);
+      return guardInsolvency(nextState, resolution.deferredDebts ?? []);
     }
 
     case GAME_ACTIONS.BUY_PROPERTY: {
@@ -598,7 +646,7 @@ export function gameReducer(state, action) {
         history: appendLogs(state.history, logEntry),
         error: null,
       };
-      return guardInsolvency(nextState, null);
+      return guardInsolvency(nextState, []);
     }
 
     case GAME_ACTIONS.RESOLVE_CARD: {
@@ -631,13 +679,6 @@ export function gameReducer(state, action) {
         );
       }
 
-      const movedPlayer = effectResult.players.find((p) => p.id === activePlayer.id);
-      const landedOwnerId = movedPlayer
-        ? state.properties[movedPlayer.position]?.ownerId ?? null
-        : null;
-      const creditorId =
-        tx.card.actionType === 'RECEIVE_FROM_ALL' ? activePlayer.id : landedOwnerId;
-
       const nextState = {
         ...state,
         players: effectResult.players,
@@ -653,7 +694,7 @@ export function gameReducer(state, action) {
         history: appendLogs(state.history, effectLogs),
         error: null,
       };
-      return guardInsolvency(nextState, creditorId);
+      return guardInsolvency(nextState, effectResult.deferredDebts ?? []);
     }
 
     case GAME_ACTIONS.JAIL_PAY_FINE: {
@@ -830,7 +871,7 @@ export function gameReducer(state, action) {
         history: appendLogs(state.history, combinedLogs),
         error: null,
       };
-      return guardInsolvency(nextState, state.properties[targetTile.index]?.ownerId ?? null);
+      return guardInsolvency(nextState, resolution.deferredDebts ?? []);
     }
 
     // =========================================================================
@@ -841,8 +882,13 @@ export function gameReducer(state, action) {
       const tileIndex = action.payload?.tileIndex;
       const tile = BOARD_DATA[tileIndex];
 
-      if (!activePlayer || state.phase === GAME_PHASES.SETUP || state.phase === GAME_PHASES.BANKRUPTCY_RESOLUTION) {
-        return { ...state, error: 'Tidak dapat membangun pada fase permainan saat ini.' };
+      if (
+        !activePlayer ||
+        state.phase === GAME_PHASES.SETUP ||
+        state.phase === GAME_PHASES.BANKRUPTCY_RESOLUTION ||
+        state.pendingTransaction
+      ) {
+        return { ...state, error: 'Selesaikan transaksi aktif sebelum membangun properti.' };
       }
 
       const check = canBuildOnProperty(tile, state.properties, activePlayer);
@@ -977,8 +1023,13 @@ export function gameReducer(state, action) {
       const tileIndex = action.payload?.tileIndex;
       const tile = BOARD_DATA[tileIndex];
 
-      if (!activePlayer || state.phase === GAME_PHASES.BANKRUPTCY_RESOLUTION) {
-        return { ...state, error: 'Tidak dapat menebus hipotek pada fase saat ini.' };
+      if (
+        !activePlayer ||
+        state.phase === GAME_PHASES.SETUP ||
+        state.phase === GAME_PHASES.BANKRUPTCY_RESOLUTION ||
+        state.pendingTransaction
+      ) {
+        return { ...state, error: 'Selesaikan transaksi aktif sebelum menebus hipotek.' };
       }
 
       const check = canRedeemProperty(tile, state.properties, activePlayer);
@@ -1028,22 +1079,35 @@ export function gameReducer(state, action) {
         };
       }
 
+      // Bug 2 & Opsi A: Setelah debitur melikuidasi & pulih, lunasi penuh utang tertunda ke kreditur / semua pemain lain
+      let settledPlayers = state.players;
+      if (tx.creditorIds?.length > 0 && tx.perCreditorAmount > 0) {
+        for (const cid of tx.creditorIds) {
+          settledPlayers = creditPlayer(settledPlayers, cid, tx.perCreditorAmount);
+        }
+      } else if (tx.creditorId && tx.owedAmount > 0) {
+        settledPlayers = creditPlayer(settledPlayers, tx.creditorId, tx.owedAmount);
+      }
+
       const recoveredState = {
         ...state,
-        pendingTransaction: null,
-        phase: tx.resumePhase ?? GAME_PHASES.TURN_COMPLETION,
+        players: settledPlayers,
+        pendingTransaction: tx.resumeTransaction ?? null,
+        phase: tx.resumeTransaction
+          ? tx.resumePhase
+          : tx.resumePhase ?? GAME_PHASES.TURN_COMPLETION,
         history: appendLogs(
           state.history,
           createLogEntry({
             category: LOG_CATEGORIES.BANKRUPTCY,
             playerId: debtor.id,
-            message: `${debtor.name} berhasil melikuidasi aset dan keluar dari ancaman kebangkrutan!`,
+            message: `${debtor.name} berhasil melikuidasi aset dan melunasi kewajibannya!`,
           })
         ),
         error: null,
       };
 
-      return guardInsolvency(recoveredState, null);
+      return guardInsolvency(recoveredState, tx.remainingDebtors ?? []);
     }
 
     case GAME_ACTIONS.DECLARE_BANKRUPTCY: {
@@ -1063,6 +1127,9 @@ export function gameReducer(state, action) {
         decks: state.decks,
         bankruptPlayerId: tx.debtorId,
         creditorId: creditor?.id ?? null,
+        creditorIds: tx.creditorIds ?? null,
+        perCreditorAmount: tx.perCreditorAmount ?? 0,
+        owedAmount: tx.owedAmount ?? 0,
       });
 
       const logs = [
@@ -1070,8 +1137,10 @@ export function gameReducer(state, action) {
           category: LOG_CATEGORIES.BANKRUPTCY,
           playerId: debtor?.id,
           message: creditor
-            ? `${debtor?.name} dinyatakan BANGKRUT kepada ${creditor.name}! Seluruh aset diserahkan ke kreditur.`
-            : `${debtor?.name} dinyatakan BANGKRUT kepada Bank! Seluruh aset dikembalikan ke Bank.`,
+            ? `${debtor?.name} dinyatakan BANGKRUT kepada ${creditor.name}! Diserahkan ${formatCurrency(result.payoutToCreditor)} (termasuk hasil jual bangunan) beserta seluruh aset.`
+            : tx.creditorIds?.length > 0
+              ? `${debtor?.name} dinyatakan BANGKRUT pada PAY_TO_ALL! Kas & hasil jual bangunan dibagi rata (${formatCurrency(result.sharePerCreditor)}/pemain) dan seluruh properti dikembalikan ke Bank.`
+              : `${debtor?.name} dinyatakan BANGKRUT kepada Bank! Seluruh aset dikembalikan ke Bank.`,
         }),
       ];
 
@@ -1097,7 +1166,6 @@ export function gameReducer(state, action) {
         };
       }
 
-      // Jika pemain yang bangkrut adalah pemain yang sedang giliran, langsung lanjut ke pemain aktif berikutnya
       const wasActivePlayer = state.players[state.currentPlayerIndex]?.id === tx.debtorId;
       if (wasActivePlayer) {
         const nextIndex = getNextActivePlayerIndex(result.players, state.currentPlayerIndex);
@@ -1126,7 +1194,7 @@ export function gameReducer(state, action) {
           history: appendLogs(state.history, logs),
           error: null,
         };
-        return guardInsolvency(nextState, null);
+        return guardInsolvency(nextState, tx.remainingDebtors ?? []);
       }
 
       const nextState = {
@@ -1134,12 +1202,14 @@ export function gameReducer(state, action) {
         players: result.players,
         properties: result.properties,
         decks: result.decks,
-        pendingTransaction: null,
-        phase: tx.resumePhase ?? GAME_PHASES.TURN_COMPLETION,
+        pendingTransaction: tx.resumeTransaction ?? null,
+        phase: tx.resumeTransaction
+          ? tx.resumePhase
+          : tx.resumePhase ?? GAME_PHASES.TURN_COMPLETION,
         history: appendLogs(state.history, logs),
         error: null,
       };
-      return guardInsolvency(nextState, null);
+      return guardInsolvency(nextState, tx.remainingDebtors ?? []);
     }
 
     case GAME_ACTIONS.END_TURN: {
